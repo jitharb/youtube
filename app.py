@@ -11,17 +11,21 @@ st.set_page_config(page_title="SubFix AI - 무료 유튜브 자막 교정기", p
 st.title("📝 SubFix AI: 유튜브 자막 오타 교정 & 다운로드")
 st.markdown("유튜브 링크를 넣으면 **무료 Gemini AI**가 오타와 전문 용어를 매끄럽게 고쳐주는 웹앱입니다.")
 
-# 사이드바 설정 (Gemini API 키 입력)
+# 🔒 st.secrets를 이용해 API 키를 코드 노출 없이 안전하게 불러오기
+try:
+    gemini_api_key = st.secrets["GEMINI_API_KEY"]
+except Exception:
+    gemini_api_key = None
+
+# 사이드바 안내 (키 입력창 제거됨)
 with st.sidebar:
-    st.header("⚙️ 설정")
-    api_key_input = st.text_input(
-        "AIzaSyCkT08UL2rlruGGGGAj6IfU7NwZfVn679w", 
-        type="password", 
-        placeholder="AIza...",
-        help="Google AI Studio(aistudio.google.com)에서 무료로 발급받은 키를 입력하세요."
-    )
+    st.header("⚙️ 설정 상태")
+    if gemini_api_key:
+        st.success("✅ Gemini API 키가 안전하게 로드되었습니다.")
+    else:
+        st.warning("⚠️ API 키가 감지되지 않았습니다. `.streamlit/secrets.toml` 파일을 확인해주세요.")
     st.markdown("---")
-    st.markdown("💡 **발급 방법:** [Google AI Studio](https://aistudio.google.com/) 접속 → `Get API key` 클릭 (카드 등록 불필요)")
+    st.markdown("💡 **SubFix AI**는 개인 프로젝트 시연을 위해 최적화된 파이썬 기반 웹앱입니다.")
 
 # 유튜브 영상 ID 추출 함수
 def extract_video_id(url: str) -> str:
@@ -66,11 +70,17 @@ if st.button("🚀 자막 가져오기", type="primary"):
         else:
             with st.spinner("유튜브에서 자막을 추출하는 중..."):
                 try:
-                    raw_transcript = YouTubeTranscriptApi.get_transcript(video_id, languages=['ko', 'en'])
+                    transcript_api = YouTubeTranscriptApi()
+                    fetched_data = transcript_api.fetch(video_id, languages=['ko', 'en'])
                     
                     st.session_state['transcript'] = [
-                        {"id": i, "start": item['start'], "duration": item['duration'], "text": item['text']}
-                        for i, item in enumerate(raw_transcript)
+                        {
+                            "id": i, 
+                            "start": item.start, 
+                            "duration": getattr(item, 'duration', 3.0), 
+                            "text": item.text
+                        }
+                        for i, item in enumerate(fetched_data)
                     ]
                     st.session_state['video_id'] = video_id
                     st.success("자막을 성공적으로 불러왔습니다!")
@@ -94,13 +104,13 @@ if 'transcript' in st.session_state:
         video_title = st.text_input("영상 주제/제목 (AI 문맥 파악용)", value="일반 강의/영상")
         
         if st.button("🤖 Gemini AI로 오타 일괄 교정"):
-            if not api_key_input:
-                st.error("좌측 사이드바에 Gemini API Key를 먼저 입력해주세요!")
+            if not gemini_api_key:
+                st.error("⚠️ 서버에 GEMINI_API_KEY가 설정되어 있지 않습니다!")
             else:
                 with st.spinner("Gemini AI가 자막 오타와 전문 용어를 교정하고 있습니다..."):
                     try:
-                        # Google Gen AI SDK 클라이언트 초기화
-                        client = genai.Client(api_key=api_key_input)
+                        # 숨겨진 API 키를 사용하여 클라이언트 초기화
+                        client = genai.Client(api_key=gemini_api_key)
                         
                         texts_to_correct = "\n".join([f"[{item['id']}] {item['text']}" for item in st.session_state['transcript']])
                         
@@ -117,7 +127,6 @@ if 'transcript' in st.session_state:
                         {texts_to_correct}
                         """
                         
-                        # 무료 티어 지원 모델(gemini-3.8-flash) 호출
                         response = client.models.generate_content(
                             model="gemini-3.8-flash",
                             contents=prompt,
@@ -131,7 +140,6 @@ if 'transcript' in st.session_state:
                             if match:
                                 corrected_map[int(match.group(1))] = match.group(2)
                         
-                        # 세션 자막 갱신
                         for item in st.session_state['transcript']:
                             if item['id'] in corrected_map:
                                 item['text'] = corrected_map[item['id']]
@@ -155,7 +163,6 @@ if 'transcript' in st.session_state:
                 label_visibility="collapsed"
             )
 
-    # SRT 다운로드 버튼
     srt_data = convert_to_srt(st.session_state['transcript'])
     st.download_button(
         label="📥 교정된 자막 .srt 파일 다운로드",
