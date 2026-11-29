@@ -13,8 +13,7 @@ st.markdown("유튜브 링크를 넣으면 **무료 Gemini AI**가 오타와 전
 
 # 사이드바 설정 (Gemini API 키 입력)
 with st.sidebar:
-    st.header("⚙️ 설정(밑에꺼 복사 붙여넣기)")
-    # 수정 완료: 라벨은 안내 문구로 수정하고, 실제 키는 placeholder나 입력값으로 받도록 정리
+    st.header("⚙️ 설정")
     api_key_input = st.text_input(
         "AIzaSyCkT08UL2rlruGGGGAj6IfU7NwZfVn679w", 
         type="password", 
@@ -67,18 +66,11 @@ if st.button("🚀 자막 가져오기", type="primary"):
         else:
             with st.spinner("유튜브에서 자막을 추출하는 중..."):
                 try:
-                    # 안전하게 인스턴스 방식으로 자막 가져오기 (버전 호환성 문제 방지)
-                    transcript_api = YouTubeTranscriptApi()
-                    fetched_data = transcript_api.fetch(video_id, languages=['ko', 'en'])
+                    raw_transcript = YouTubeTranscriptApi.get_transcript(video_id, languages=['ko', 'en'])
                     
                     st.session_state['transcript'] = [
-                        {
-                            "id": i, 
-                            "start": item.start, 
-                            "duration": getattr(item, 'duration', 3.0), 
-                            "text": item.text
-                        }
-                        for i, item in enumerate(fetched_data)
+                        {"id": i, "start": item['start'], "duration": item['duration'], "text": item['text']}
+                        for i, item in enumerate(raw_transcript)
                     ]
                     st.session_state['video_id'] = video_id
                     st.success("자막을 성공적으로 불러왔습니다!")
@@ -107,6 +99,7 @@ if 'transcript' in st.session_state:
             else:
                 with st.spinner("Gemini AI가 자막 오타와 전문 용어를 교정하고 있습니다..."):
                     try:
+                        # Google Gen AI SDK 클라이언트 초기화
                         client = genai.Client(api_key=api_key_input)
                         
                         texts_to_correct = "\n".join([f"[{item['id']}] {item['text']}" for item in st.session_state['transcript']])
@@ -124,6 +117,7 @@ if 'transcript' in st.session_state:
                         {texts_to_correct}
                         """
                         
+                        # 무료 티어 지원 모델(gemini-3.8-flash) 호출
                         response = client.models.generate_content(
                             model="gemini-3.8-flash",
                             contents=prompt,
@@ -137,6 +131,7 @@ if 'transcript' in st.session_state:
                             if match:
                                 corrected_map[int(match.group(1))] = match.group(2)
                         
+                        # 세션 자막 갱신
                         for item in st.session_state['transcript']:
                             if item['id'] in corrected_map:
                                 item['text'] = corrected_map[item['id']]
@@ -160,6 +155,7 @@ if 'transcript' in st.session_state:
                 label_visibility="collapsed"
             )
 
+    # SRT 다운로드 버튼
     srt_data = convert_to_srt(st.session_state['transcript'])
     st.download_button(
         label="📥 교정된 자막 .srt 파일 다운로드",
